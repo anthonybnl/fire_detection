@@ -11,6 +11,16 @@ Projet de détection des incendies.
 
 ## Entraînement du modèle de classification
 
+### Intérêt
+
+Des modèles comme SAM3 permettent de faire directement de la détection (contour), mais ils ont un prix : le temps d'inférence peut être élevé (sur mon GPU environ 1,2 seconde par image)
+
+Un réseau "simple" de classification permet de rapidement répondre à la question : "il y a t'il de la fumée ou du feu ?"
+
+Le modèle entraîné ici répond à cette question en quelques milliseconde (~ 25ms par image), soit ~50x plus rapidement.
+
+Un modèle de détection peut ensuite être lancé si jamais la réponse est positive.
+
 ### Architecture du modèle
 
 - backbone : ResNet18 (**transfer learning**)
@@ -36,6 +46,23 @@ Répartition des classes pour l'entraînement :
 - nombre de fumées (sans feux): 4681 soit 5.48%
 - nombre de feux (sans fumée): 944 soit 27.18%
 - nombre de feux et fumées : 3763 soit 21.85%
+
+### Entraînement
+
+Entraînement réalisé sur 10 époques, avec GPU (temps d'entraîenemnt : 6 minutes).
+
+```json
+{
+    "epochs": 10,
+    "device": "cuda",
+    "optimizer": "AdamW",
+    "lr": 1e-3,
+    "weight_decay": 1e-4,
+    "batch_size": 32,
+    "hidden_dim": 256,
+    "dropout": 0.3
+}
+```
 
 ### Courbes d'entraînement
 
