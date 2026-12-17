@@ -1,1 +1,3 @@
 models/sam3/
+*.pth
+src/mlruns
