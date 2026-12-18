@@ -10,16 +10,21 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from src.model import load_mon_super_model, lancer_inference
+from src.sam3 import load_sam3_model, inference as sam3_inference
 
 BASE_DIR = Path(__file__).parent
 VIDEO_DIR = BASE_DIR / "../videos"
 
 THRESHOLD = 0.5  # seuil d'alerte (doit être le même que dans index.html)
-ENABLE_SAM3 = False  # passer à True quand get_contours() sera implémentée
 SAM3_MAX_AGE_S = 3.0  # on n'affiche plus un contour plus vieux que ça
 
-print(f"Chargement du modèle ...")
+print(f"Chargement du modèle de classification ...")
 my_classification_model = load_mon_super_model()
+
+# partie SAM3
+print(f"Chargmeent du modèle sam3, cela peut prendre du temps ...")
+ENABLE_SAM3 = True  # passer à True quand get_contours() sera implémentée
+sam3_model= load_sam3_model()
 
 
 def get_proba(image: Image.Image) -> dict:
@@ -61,7 +66,11 @@ def get_contours(image: Image.Image, labels: list[str]) -> dict:
     Piste : masque SAM3 (prompt texte "smoke" / "fire") -> cv2.findContours
             -> cv2.approxPolyDP pour alléger -> liste de points.
     """
-    raise NotImplementedError("Branche SAM3 dans get_contours()")
+    t0 = time.time()
+    contours = sam3_inference(sam3_model, image, labels)
+    print(f"[SAM3] {time.time() - t0:.2f}s, "
+          f"{len(contours['smoke'])} poly fumée, {len(contours['fire'])} poly feu")
+    return contours
 
 
 _executor = ThreadPoolExecutor(max_workers=1)  # une seule segmentation à la fois
