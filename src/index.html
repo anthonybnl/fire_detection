@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Détection fumée / feu</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 20px;
+        background: #111;
+        color: #eee;
+        font-family: system-ui, sans-serif;
+        text-align: center;
+      }
+      .container {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+
+      /* Vidéo + calque de dessin (contours SAM3) superposé */
+      #wrap {
+        position: relative;
+        outline: 6px solid transparent;
+      }
+      #wrap.alert {
+        outline-color: #ff1744;
+      }
+      video {
+        width: 100%;
+        display: block;
+      }
+      #overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none; /* laisse cliquer sur les contrôles vidéo */
+      }
+
+      /* Bandeau d'état */
+      #status {
+        margin: 16px 0;
+        padding: 18px;
+        font-size: 2.2em;
+        font-weight: bold;
+        border-radius: 8px;
+        background: #1b5e20;
+      }
+      #status.alert {
+        background: #d50000;
+        animation: blink 0.5s infinite alternate;
+      }
+      @keyframes blink {
+        to {
+          background: #ff6d00;
+        }
+      }
+
+      /* Barres de score */
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 8px 0;
+        font-size: 1.3em;
+      }
+      .row .label {
+        width: 90px;
+        text-align: left;
+      }
+      .row .bar {
+        flex: 1;
+        height: 22px;
+        background: #333;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .row .fill {
+        height: 100%;
+        width: 0;
+        background: #4caf50;
+        transition: width 0.15s;
+      }
+      .row .fill.alert {
+        background: #ff1744;
+      }
+      .row .pct {
+        width: 70px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #info {
+        color: #888;
+        font-size: 0.9em;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div id="wrap">
+        <video id="video" controls muted></video>
+        <canvas id="overlay"></canvas>
+      </div>
+
+      <div id="status">En attente de lecture…</div>
+
+      <div class="row">
+        <span class="label">Fumée</span>
+        <div class="bar"><div class="fill" id="fill-smoke"></div></div>
+        <span class="pct" id="pct-smoke">–</span>
+      </div>
+      <div class="row">
+        <span class="label">Feu</span>
+        <div class="bar"><div class="fill" id="fill-fire"></div></div>
+        <span class="pct" id="pct-fire">–</span>
+      </div>
+
+      <div id="info"></div>
+    </div>
+
+    <script>
+      const THRESHOLD = 0.5; // même seuil que dans main.py
+      const PERIOD_MS = 500; // pause entre deux analyses (~5 par seconde)
+
+      const video = document.getElementById("video");
+      const overlay = document.getElementById("overlay");
+      const wrap = document.getElementById("wrap");
+      const status = document.getElementById("status");
+      const info = document.getElementById("info");
+      const capture = document.createElement("canvas"); // canvas invisible pour extraire l'image
+
+      // Vidéo choisie via l'URL : /?v=ma_video.mp4 (par défaut video.mp4)
+      video.src =
+        "/videos/" +
+        (new URLSearchParams(location.search).get("v") || "video.mp4");
+
+      // --- Affichage des scores et du bandeau d'alerte -------------------------
+      function showScores(p, latencyMs) {
+        for (const label of ["smoke", "fire"]) {
+          const pct = Math.round(p[label] * 100);
+          const fill = document.getElementById("fill-" + label);
+          fill.style.width = pct + "%";
+          fill.classList.toggle("alert", p[label] > THRESHOLD);
+          document.getElementById("pct-" + label).textContent = pct + " %";
+        }
+
+        const smoke = p.smoke > THRESHOLD;
+        const fire = p.fire > THRESHOLD;
+        if (smoke && fire) status.textContent = "🔥 ALERTE : FEU ET FUMÉE 🔥";
+        else if (fire) status.textContent = "🔥 ALERTE : FEU 🔥";
+        else if (smoke) status.textContent = "💨 ALERTE : FUMÉE 💨";
+        else status.textContent = "✅ RAS";
+
+        status.classList.toggle("alert", smoke || fire);
+        wrap.classList.toggle("alert", smoke || fire);
+
+        let txt = `Aller-retour : ${Math.round(latencyMs)} ms`;
+        if (p.sam3)
+          txt += ` · Contours SAM3 : il y a ${(p.sam3.age_ms / 1000).toFixed(1)} s`;
+        info.textContent = txt;
+      }
+
+      // --- Dessin des contours SAM3 (si le backend en renvoie) -----------------
+      function drawContours(sam3) {
+        overlay.width = video.videoWidth; // redimensionner efface aussi le canvas
+        overlay.height = video.videoHeight;
+        if (!sam3) return;
+
+        const ctx = overlay.getContext("2d");
+        ctx.lineWidth = Math.max(3, video.videoWidth / 300);
+        const colors = { smoke: "#00e5ff", fire: "#ff1744" };
+
+        for (const label of ["smoke", "fire"]) {
+          ctx.strokeStyle = colors[label];
+          ctx.fillStyle = colors[label] + "40"; // même couleur, transparente
+          for (const poly of sam3[label] || []) {
+            ctx.beginPath();
+            poly.forEach(([x, y], i) =>
+              i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y),
+            );
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      }
+
+      // --- Boucle principale : capture -> /predict -> affichage ----------------
+      async function loop() {
+        if (!video.paused && !video.ended && video.videoWidth > 0) {
+          try {
+            // 1. Copier l'image affichée dans le canvas invisible
+            capture.width = video.videoWidth;
+            capture.height = video.videoHeight;
+            capture.getContext("2d").drawImage(video, 0, 0);
+
+            // 2. La convertir en JPEG et l'envoyer
+            const blob = await new Promise((resolve) =>
+              capture.toBlob(resolve, "image/jpeg", 0.9),
+            );
+            const form = new FormData();
+            form.append("file", blob, "frame.jpg");
+
+            const t0 = performance.now();
+            const resp = await fetch("/predict", {
+              method: "POST",
+              body: form,
+            });
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            const p = await resp.json();
+
+            // 3. Afficher
+            showScores(p, performance.now() - t0);
+            drawContours(p.sam3);
+          } catch (err) {
+            console.error(err);
+            info.textContent =
+              "Erreur : " +
+              err.message +
+              " (voir la console du navigateur / du serveur)";
+          }
+        }
+        // On attend la réponse AVANT de relancer : jamais deux requêtes en même temps.
+        setTimeout(loop, PERIOD_MS);
+      }
+
+      loop();
+    </script>
+  </body>
+</html>

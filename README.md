@@ -21,16 +21,19 @@ Le modèle entraîné ici répond à cette question en quelques milliseconde (~�
 
 Un modèle de détection peut ensuite être lancé si jamais la réponse est positive.
 
+Poids final du modèle : **45 Mo**
+
 ### Architecture du modèle
 
 - backbone : ResNet18 (**transfer learning**)
 
-Entrée : images RGB de taille 224x224 (tensor shape : `(3, 224, 224)`)
+Entrée : images RGB de taille 224x224 (tensor shape : `(3, 224, 224)`)  
 Sortie : features extraites (tensor shape : `(512, 7, 7)`)
 
 - classification head : réseau fully connected (FC)
 
-Une couche cachée de taille 256 (tensor shape : `(256,)`)
+`AdaptiveAvgPool2d` et `Flatten` de la sortie du backbone (suite de l'architecture ResNet18)
+Une couche cachée de taille 256  
 Sortie : prédiction des classes (deux logits : `(2,)`, correspondant aux classes `fumée` et `feu`)
 
 ### Dataset
